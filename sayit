@@ -4,7 +4,7 @@
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
-VERSION="1.1.0"
+VERSION="1.2.0"
 
 SAYIT_HOME=${SAYIT_HOME:-$HOME/.sayit}
 # 兼容早期的 ~/.tts-venv 布局
@@ -27,7 +27,7 @@ if [ -x "$SAYIT_HOME/venv/bin/python" ]; then PY="$SAYIT_HOME/venv/bin/python"; 
 if [ -x "$SAYIT_HOME/venv/bin/edge-tts" ]; then TTS_BIN="$SAYIT_HOME/venv/bin/edge-tts"; else TTS_BIN="$(command -v edge-tts || true)"; fi
 
 if [ -n "${SAYIT_CACHE:-}" ]; then CACHE="$SAYIT_CACHE"
-elif [ "$(uname -s)" = "Darwin" ]; then CACHE="$HOME/Library/Caches/sayit"
+elif [ "$(uname -s)" = "Darwin" ]; then CACHE="${SAYIT_CACHE:-$HOME/Library/Caches/sayit}"
 else CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sayit"; fi
 PIDF="$CACHE/.playing"
 mkdir -p "$CACHE" 2>/dev/null
@@ -85,19 +85,21 @@ stop_player() {
   rm -f "$PIDF"
 }
 
-wait_player() {
-  local n=0
+wait_player() {  # 等旧播报让出；超时直接接管，避免长文本把新提示压后
+  local n=0 max
+  max=$(( ${TTS_WAIT_SECS:-8} * 10 ))
   while playing; do
     n=$((n + 1))
-    [ "$n" -gt 150 ] && break
+    [ "$n" -gt "$max" ] && { stop_player; break; }
     sleep 0.1
   done
 }
 
-synth() {  # $1 文本  $2 输出文件；失败自动重试 3 次
+synth() {  # $1 文本  $2 输出文件；失败自动重试（次数可配，默认 3）
   [ -z "$TTS_BIN" ] && return 1
-  local try
-  for try in 1 2 3; do
+  local try max
+  max=${TTS_RETRY:-3}
+  for try in $(seq 1 "$max"); do
     rm -f "$2"
     if command -v perl >/dev/null 2>&1; then
       perl -e 'alarm shift; exec @ARGV' "$TTS_TIMEOUT" \
@@ -109,7 +111,7 @@ synth() {  # $1 文本  $2 输出文件；失败自动重试 3 次
     fi
     [ -s "$2" ] && return 0
     log "第 $try 次合成失败"
-    [ "$try" -lt 3 ] && sleep "$try"
+    [ "$try" -lt "$max" ] && sleep "$try"
   done
   rm -f "$2"
   return 1
@@ -243,6 +245,13 @@ prune_cache() {
       | while IFS= read -r f; do rm -f "$f"; done
   fi
   find "$CACHE" -maxdepth 1 -name '*.mp3' -mtime +30 -delete 2>/dev/null
+  if [ -f "$CACHE/history.log" ] && [ "$(wc -l < "$CACHE/history.log" | tr -d ' ')" -gt 5000 ]; then
+    tail -2000 "$CACHE/history.log" > "$CACHE/.h.tmp" && mv -f "$CACHE/.h.tmp" "$CACHE/history.log"
+  fi
+  if [ -f "$CACHE/last-error.log" ] && [ "$(wc -c < "$CACHE/last-error.log" | tr -d ' ')" -gt 204800 ]; then
+    tail -200 "$CACHE/last-error.log" > "$CACHE/.e.tmp" && mv -f "$CACHE/.e.tmp" "$CACHE/last-error.log"
+  fi
+  find "$CACHE" -maxdepth 1 -name 'job-*' -mmin +60 -delete 2>/dev/null
 }
 
 usage() {
@@ -282,7 +291,9 @@ if [ "${1:-}" = "--_worker" ]; then
   rm -f "$JOB" "${TEXTFILE:-}"
   [ -z "$TEXT" ] && exit 0
   speak_text "$TEXT"
-  exit $?
+  rc=$?
+  ( prune_cache ) >/dev/null 2>&1 &
+  exit $rc
 fi
 
 while [ $# -gt 0 ]; do
@@ -346,7 +357,8 @@ if [ "$BG" -eq 1 ]; then
     printf "TTS_RATE='%s'\n" "$TTS_RATE"
     printf "TTS_PITCH='%s'\n" "$TTS_PITCH"
     printf "TTS_GAIN='%s'\n" "$TTS_GAIN"
-    printf "TTS_TIMEOUT='%s'\n" "$TTS_TIMEOUT"
+    printf "TTS_TIMEOUT='%s'\n" "${TTS_BG_TIMEOUT:-8}"
+    printf "TTS_RETRY='%s'\n" "2"
     printf "TTS_CHUNK_MIN='%s'\n" "$TTS_CHUNK_MIN"
     printf "TTS_FALLBACK_VOICE='%s'\n" "$TTS_FALLBACK_VOICE"
     printf "TTS_FALLBACK_RATE='%s'\n" "$TTS_FALLBACK_RATE"
