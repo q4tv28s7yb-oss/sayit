@@ -4,7 +4,7 @@
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
-VERSION="1.2.0"
+VERSION="1.2.1"
 
 SAYIT_HOME=${SAYIT_HOME:-$HOME/.sayit}
 # 兼容早期的 ~/.tts-venv 布局
@@ -336,9 +336,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# ---- 参数防护：-v 只接受神经音色 ID，避免把播报文字误传给 -v 后静默退出 ----
+if ! [[ "$TTS_VOICE" =~ ^[a-z]{2,3}-[A-Za-z]{2,}(-[A-Za-z0-9]+)+$ ]]; then
+  printf 'sayit: 音色 ID 不对：%s\n' "$TTS_VOICE" >&2
+  printf '提示：-v 后面是音色（如 zh-CN-XiaoxiaoNeural，列表见 sayit -l），要播报的文字直接写在命令末尾。\n      例如：sayit "要播报的话"\n' >&2
+  exit 2
+fi
+
 TEXT="$*"
 if [ -z "$TEXT" ] && [ ! -t 0 ]; then TEXT="$(cat)"; fi
-[ -z "${TEXT// /}" ] && exit 0
+if [ -z "${TEXT// /}" ]; then
+  printf 'sayit: 没有要播报的文字。用法：sayit "要播报的文字"\n' >&2
+  exit 2
+fi
 
 # ---- 文本口语化 ----
 NORM_TEXT=""

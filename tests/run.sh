@@ -43,6 +43,10 @@ export SAYIT_HOME="$ROOT"   # 直接指向仓库目录，复用仓库内的配�
 "$ROOT/sayit" -s >/dev/null 2>&1 && ok "-s 正常退出" || bad "-s 正常退出" "exit 0" "非零"
 "$ROOT/sayit" -z "x" >/dev/null 2>&1; rc=$?
 check "未知参数返回 2" "2" "$rc"
+"$ROOT/sayit" -v "这不是音色" </dev/null >/dev/null 2>&1; rc=$?
+check "把文字误传给 -v 返回 2" "2" "$rc"
+"$ROOT/sayit" -v zh-CN-XiaoxiaoNeural </dev/null >/dev/null 2>&1; rc=$?
+check "只有音色没有文字返回 2" "2" "$rc"
 
 printf '\n通过 %d 项，失败 %d 项\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
